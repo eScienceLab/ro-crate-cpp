@@ -51,7 +51,7 @@ namespace rocrate {
         return "Property value cannot be empty.";
       case ErrorCode::IdPropertyDirectSet:
         return "Cannot set '@id' property directly. "
-               "Use ROCrate::addEntity to assign an ID.";
+               "Use ROCrate::createEntity to assign an ID.";
       case ErrorCode::EntityMissingId:
         return "Entity does not have an '@id' property set.";
       case ErrorCode::EntityIdEmpty:
@@ -199,6 +199,7 @@ namespace rocrate {
       throw std::invalid_argument(std::string(error_message(ErrorCode::PropertyValueEmpty)));
     if (property == "@id")
       throw std::invalid_argument(std::string(error_message(ErrorCode::IdPropertyDirectSet)));
+  };
 
   inline void Entity::set(Property property, Value value, ValueType valueType) {
     // Validate property and value
@@ -226,8 +227,8 @@ namespace rocrate {
     }
 
     // Check if the entity has an '@id' property set
-    const auto id = entity.properties_->find("@id");
-    if (id == entity.properties_->end() || id->second.empty())
+    const auto id = entity.properties_.find("@id");
+    if (id == entity.properties_.end() || id->second.empty())
       throw std::runtime_error(std::string(error_message(ErrorCode::EntityMissingId)));
 
     // Add JSON reference to the entity's '@id' to the property in the properties map
@@ -423,7 +424,7 @@ namespace rocrate {
     }
 
     // Check if the entity with the given id already exists in the register
-    if (entities_.contains(id)) {
+    if (hasEntity(id)) {
       throw std::runtime_error(std::format(error_message(ErrorCode::EntityAlreadyExists), id));
     }
 
@@ -505,27 +506,29 @@ namespace rocrate {
     };
 
     // Add the context entries to the JSON representation
-    if (!remoteContext_.empty() || !context_.empty()) {
+    if (!crate.remoteContext_.empty() || !crate.context_.empty()) {
       // Remote contexts: bare string if only one, array if multiple
-      if (remoteContext_.size() == 1 && context_.empty()) {
-        outCrate["@context"] = remoteContext_[0];
+      if (crate.remoteContext_.size() == 1 && crate.context_.empty()) {
+        outCrate["@context"] = crate.remoteContext_.front();
       } else {
         outCrate["@context"] = nlohmann::json::array();
-        for (const auto& remote : remoteContext_) {
+        for (const auto& remote : crate.remoteContext_) {
           outCrate["@context"].push_back(remote);
         }
       }
 
       // Local contexts
-      for (const auto& [key, value] : context_) {
+      for (const auto& [key, value] : crate.context_) {
         outCrate["@context"].push_back({{key, value}});
       }
     }
 
     // Iterate over the entities, conver to json and append to the graph
     for (const auto& [id, entity] : crate.entities_) {
-      j["@graph"].push_back(crate.serializeEntity(id, entity));
+      outCrate["@graph"].push_back(crate.serializeEntity(id, entity));
     }
+
+    j = outCrate;
   }
 
   inline void ROCrate::readIn(const std::string& path) {
@@ -560,7 +563,7 @@ namespace rocrate {
             crate.addContext(key, value.get<std::string>());
           }
         } else if (contextEntry.is_string()) {
-          addContext(contextEntry.get<std::string>());
+          crate.addContext(contextEntry.get<std::string>());
         } else {
           throw std::runtime_error("Invalid context entry in RO-Crate JSON: " + contextEntry.dump());
         }
@@ -585,12 +588,12 @@ namespace rocrate {
       }
 
       // Get the entity from the register if it already exists, otherwise create a new one
-      auto it = entities_.find(entityId);
-      if (it != entities_.end()) {
-        updateProperties(it->second, entityJson);
+      if (crate.hasEntity(entityId)) {
+        Entity& entity = crate.getEntity(entityId);
+        crate.updateProperties(entity, entityJson);
       } else {
-        Entity& entity = createEntity(entityId, entityTypes);
-        updateProperties(entity, entityJson);
+        Entity& entity = crate.createEntity(entityId, entityTypes);
+        crate.updateProperties(entity, entityJson);
       }
     }
   }
